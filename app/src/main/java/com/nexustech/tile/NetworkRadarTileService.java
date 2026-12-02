@@ -2,16 +2,18 @@ package com.nexustech.tile;
 
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
-import android.widget.Toast;
-import android.os.Handler;
-import android.os.Looper;
-import android.net.ConnectivityManager;
-import android.net.LinkProperties;
-import android.net.LinkAddress;
-import android.net.Network;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.os.Build;
+import androidx.core.app.NotificationCompat;
+import android.net.wifi.WifiManager;
+import android.text.format.Formatter;
 import java.net.*;
+import java.util.Enumeration;
 
 public class NetworkRadarTileService extends TileService {
+    private static final String CH_ID = "radar_channel";
+
     @Override
     public void onStartListening() {
         Tile tile = getQsTile();
@@ -34,21 +36,24 @@ public class NetworkRadarTileService extends TileService {
         new Thread(() -> {
             String ip = "غير متصل";
             long ping = -1;
+
             try {
-                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-                if (cm != null) {
-                    Network net = cm.getActiveNetwork();
-                    LinkProperties lp = cm.getLinkProperties(net);
-                    if (lp != null) {
-                        for (LinkAddress la : lp.getLinkAddresses()) {
-                            InetAddress a = la.getAddress();
-                            if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                if (wm != null && wm.getConnectionInfo() != null && wm.getConnectionInfo().getIpAddress() != 0) {
+                    ip = Formatter.formatIpAddress(wm.getConnectionInfo().getIpAddress());
+                } else {
+                    for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
+                        NetworkInterface n = en.nextElement();
+                        for (Enumeration<InetAddress> ea = n.getInetAddresses(); ea.hasMoreElements();) {
+                            InetAddress a = ea.nextElement();
+                            if (!a.isLoopbackAddress() && a instanceof Inet4Address) {
                                 ip = a.getHostAddress();
                                 break;
                             }
                         }
                     }
                 }
+
                 long t0 = System.currentTimeMillis();
                 Socket s = new Socket();
                 s.connect(new InetSocketAddress("1.1.1.1", 53), 1500);
@@ -58,15 +63,34 @@ public class NetworkRadarTileService extends TileService {
 
             String finalIp = ip;
             long finalPing = ping;
-            new Handler(Looper.getMainLooper()).post(() -> {
-                String pingText = (finalPing >= 0) ? (finalPing + "ms") : "خطأ";
-                if (tile != null) {
-                    tile.setState(Tile.STATE_ACTIVE);
-                    tile.setSubtitle(finalIp + " • " + pingText);
-                    tile.updateTile();
-                }
-                Toast.makeText(this, "📡 رادار نكسس:\n📍 IP: " + finalIp + "\n⚡ البنق: " + pingText, Toast.LENGTH_LONG).show();
-            });
+
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+                NotificationChannel ch = new NotificationChannel(CH_ID, "رادار الشبكة", NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+
+            String status = (finalPing >= 0 && finalPing <= 60) ? "ممتاز للعب 🟢" :
+                           (finalPing > 60 && finalPing <= 120) ? "مقبول 🟡" : "تأخير ولاق 🔴";
+            String pingStr = (finalPing >= 0) ? (finalPing + " ms") : "تعذر الاتصال";
+
+            if (tile != null) {
+                tile.setState(Tile.STATE_ACTIVE);
+                tile.setSubtitle(finalIp + " • " + pingStr);
+                tile.updateTile();
+            }
+
+            if (nm != null) {
+                NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH_ID)
+                    .setSmallIcon(R.drawable.ic_radar)
+                    .setContentTitle("📡 تقرير رادار نكسس")
+                    .setContentText("📍 IP: " + finalIp + " | ⚡ البنق: " + pingStr)
+                    .setStyle(new NotificationCompat.BigTextStyle()
+                        .bigText("📍 عنوان الجهاز (IP): " + finalIp + "\n⚡ زمن الاستجابة (البنق): " + pingStr + "\n🎮 تقييم اللعب: " + status))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true);
+                nm.notify(101, nb.build());
+            }
         }).start();
     }
 }
