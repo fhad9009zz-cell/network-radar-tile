@@ -5,8 +5,11 @@ import android.service.quicksettings.TileService;
 import android.widget.Toast;
 import android.os.Handler;
 import android.os.Looper;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.LinkAddress;
+import android.net.Network;
 import java.net.*;
-import java.util.Enumeration;
 
 public class NetworkRadarTileService extends TileService {
     @Override
@@ -29,15 +32,20 @@ public class NetworkRadarTileService extends TileService {
         }
 
         new Thread(() -> {
-            String ip = "127.0.0.1";
+            String ip = "غير متصل";
             long ping = -1;
             try {
-                for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
-                    NetworkInterface n = en.nextElement();
-                    for (Enumeration<InetAddress> ea = n.getInetAddresses(); ea.hasMoreElements();) {
-                        InetAddress a = ea.nextElement();
-                        if (!a.isLoopbackAddress() && a instanceof Inet4Address) {
-                            ip = a.getHostAddress();
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    Network net = cm.getActiveNetwork();
+                    LinkProperties lp = cm.getLinkProperties(net);
+                    if (lp != null) {
+                        for (LinkAddress la : lp.getLinkAddresses()) {
+                            InetAddress a = la.getAddress();
+                            if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                                ip = a.getHostAddress();
+                                break;
+                            }
                         }
                     }
                 }
@@ -51,13 +59,13 @@ public class NetworkRadarTileService extends TileService {
             String finalIp = ip;
             long finalPing = ping;
             new Handler(Looper.getMainLooper()).post(() -> {
-                String result = (finalPing >= 0) ? ("البنق: " + finalPing + "ms") : "فشل الاتصال";
+                String pingText = (finalPing >= 0) ? (finalPing + "ms") : "خطأ";
                 if (tile != null) {
                     tile.setState(Tile.STATE_ACTIVE);
-                    tile.setSubtitle(result);
+                    tile.setSubtitle(finalIp + " • " + pingText);
                     tile.updateTile();
                 }
-                Toast.makeText(this, "📡 رادار نكسس:\n📍 IP: " + finalIp + "\n⚡ " + result, Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "📡 رادار نكسس:\n📍 IP: " + finalIp + "\n⚡ البنق: " + pingText, Toast.LENGTH_LONG).show();
             });
         }).start();
     }
