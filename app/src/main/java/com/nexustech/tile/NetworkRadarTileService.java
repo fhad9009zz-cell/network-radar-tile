@@ -5,6 +5,9 @@ import android.service.quicksettings.TileService;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import android.net.wifi.WifiManager;
 import android.text.format.Formatter;
@@ -12,14 +15,14 @@ import java.net.*;
 import java.util.Enumeration;
 
 public class NetworkRadarTileService extends TileService {
-    private static final String CH_ID = "radar_channel";
+    private static final String CH_ID = "radar_ch";
 
     @Override
     public void onStartListening() {
         Tile tile = getQsTile();
-        if (tile != null) {
-            tile.setState(Tile.STATE_INACTIVE);
-            tile.setSubtitle("اضغط للفحص 📡");
+        if (tile != null && tile.getState() == Tile.STATE_INACTIVE) {
+            tile.setLabel("📡 رادار الشبكة");
+            tile.setSubtitle("اضغط للفحص");
             tile.updateTile();
         }
     }
@@ -36,7 +39,6 @@ public class NetworkRadarTileService extends TileService {
         new Thread(() -> {
             String ip = "غير متصل";
             long ping = -1;
-
             try {
                 WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
                 if (wm != null && wm.getConnectionInfo() != null && wm.getConnectionInfo().getIpAddress() != 0) {
@@ -64,33 +66,36 @@ public class NetworkRadarTileService extends TileService {
             String finalIp = ip;
             long finalPing = ping;
 
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
-                NotificationChannel ch = new NotificationChannel(CH_ID, "رادار الشبكة", NotificationManager.IMPORTANCE_HIGH);
-                nm.createNotificationChannel(ch);
-            }
+            new Handler(Looper.getMainLooper()).post(() -> {
+                String pingStr = (finalPing >= 0) ? (finalPing + " ms") : "خطأ";
+                String status = (finalPing >= 0 && finalPing <= 60) ? "ممتاز للعب 🟢" :
+                               (finalPing > 60 && finalPing <= 120) ? "مقبول 🟡" : "تأخير ولاق 🔴";
 
-            String status = (finalPing >= 0 && finalPing <= 60) ? "ممتاز للعب 🟢" :
-                           (finalPing > 60 && finalPing <= 120) ? "مقبول 🟡" : "تأخير ولاق 🔴";
-            String pingStr = (finalPing >= 0) ? (finalPing + " ms") : "تعذر الاتصال";
+                if (tile != null) {
+                    tile.setState(Tile.STATE_ACTIVE);
+                    tile.setLabel("⚡ " + pingStr);
+                    tile.setSubtitle("📍 " + finalIp);
+                    tile.updateTile();
+                }
 
-            if (tile != null) {
-                tile.setState(Tile.STATE_ACTIVE);
-                tile.setSubtitle(finalIp + " • " + pingStr);
-                tile.updateTile();
-            }
+                Toast.makeText(this, "📡 رادار نكسس:\n📍 IP: " + finalIp + "\n⚡ البنق: " + pingStr + "\n🎮 " + status, Toast.LENGTH_LONG).show();
 
-            if (nm != null) {
-                NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH_ID)
-                    .setSmallIcon(R.drawable.ic_radar)
-                    .setContentTitle("📡 تقرير رادار نكسس")
-                    .setContentText("📍 IP: " + finalIp + " | ⚡ البنق: " + pingStr)
-                    .setStyle(new NotificationCompat.BigTextStyle()
-                        .bigText("📍 عنوان الجهاز (IP): " + finalIp + "\n⚡ زمن الاستجابة (البنق): " + pingStr + "\n🎮 تقييم اللعب: " + status))
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setAutoCancel(true);
-                nm.notify(101, nb.build());
-            }
+                try {
+                    NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+                        nm.createNotificationChannel(new NotificationChannel(CH_ID, "رادار الشبكة", NotificationManager.IMPORTANCE_HIGH));
+                    }
+                    if (nm != null) {
+                        NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH_ID)
+                            .setSmallIcon(R.drawable.ic_radar)
+                            .setContentTitle("📡 رادار نكسس: " + pingStr)
+                            .setContentText("📍 IP: " + finalIp + " | " + status)
+                            .setPriority(NotificationCompat.PRIORITY_HIGH)
+                            .setAutoCancel(true);
+                        nm.notify(101, nb.build());
+                    }
+                } catch (Exception ignored) {}
+            });
         }).start();
     }
 }
